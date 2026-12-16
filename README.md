@@ -82,6 +82,9 @@ These execution times are expected to scale as expected with larger depots (mill
 --src [Required]
         Relative path where the git repository should be created. This path should be empty before running p4-fusion for the first time in a directory.
 
+--startDate [Optional, Default is empty]
+        Only convert changelists submitted at or after 00:00:00 UTC on this date, given as YYYY-MM-DD. If earlier changelists exist that were not converted, the first converted changelist's commit contains the full mapped file tree as of that changelist. --maxChanges counts only changelists on or after this date.
+
 --streamMappings [Optional, Default is false]
         Use Mappings defined by Perforce Stream Spec for a given stream
 
@@ -126,6 +129,17 @@ git log cl/12345
 This is enabled by default. Pass `--noCLRefs true` to disable creating these references, for example if you don't want the extra refs cluttering `git for-each-ref`/`git ls-remote`, or don't want them pushed along with the mirrored repository.
 
 Each ref is created as a loose ref file, one per changelist. On very large depots (millions of CLs) this creates a correspondingly large number of files under `.git/refs/cl/`; running `git pack-refs --all` periodically on the destination repository is recommended to keep this efficient.
+
+## Notes on starting from a date
+
+Pass `--startDate YYYY-MM-DD` to convert only changelists submitted at or after midnight UTC on that date, for example `--startDate 2024-01-31`. The cutoff is compared against each changelist's submit timestamp, so it does not depend on the time zone of the Perforce server or the machine running p4-fusion. An invalid date (for example `2023-02-29` or `2024/01/31`) is rejected before connecting to Perforce.
+
+Changelists before the cutoff are not exported, but the Git history still contains complete file trees:
+
+* If any changelists before the cutoff were never converted, the first changelist on or after the cutoff is committed with the full mapped file tree as of that changelist, rather than only the files it changed. Files deleted before the cutoff are not included. No extra commit is added for this baseline; the commit uses the changelist's own number, author, date and description. In branching mode each branch that has files at that changelist (or already exists in the Git repository) gets such a commit, without merge parents.
+* On later runs into the same destination, already converted changelists are skipped as usual. If a later `--startDate` skips changelists that were never converted, the first eligible changelist again refreshes the full tree so that the skipped changes are reflected.
+* `--maxChanges` limits the number of eligible changelists, taking the earliest ones first, and a changelist that touches several stream imports counts once. Rerun with the same arguments to continue.
+* If no changelist matches, the run exits without creating any commits.
 
 ## Notes on stream mapping mode
 

@@ -25,6 +25,7 @@
 #include "commands/client_result.h"
 #include "commands/test_result.h"
 #include "commands/stream_result.h"
+#include "commands/files_result.h"
 
 class P4API
 {
@@ -70,6 +71,11 @@ public:
 	std::unique_ptr<ChangesResult> ShortChanges(const std::string& path);
 	std::unique_ptr<ChangesResult> Changes(const std::string& path);
 	std::unique_ptr<ChangesResult> Changes(const std::string& path, const std::string& from, int32_t maxCount);
+	// Lists submitted changelists in chronological order for a path that already
+	// carries a revision range, e.g. "//depot/...@2024/01/01,@now".
+	std::unique_ptr<ChangesResult> ChangesInRange(const std::string& pathWithRange, bool longDescriptions, int32_t maxCount);
+	// Lists the non-deleted file revisions under a path as of a changelist.
+	std::unique_ptr<FilesResult> FilesAtChange(const std::string& path, const std::string& cl);
 	std::unique_ptr<ChangesResult> ChangesFromTo(const std::string& path, const std::string& from, const std::string& to);
 	std::unique_ptr<ChangesResult> LatestChange(const std::string& path);
 	std::unique_ptr<ChangesResult> OldestChange(const std::string& path);

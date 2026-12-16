@@ -43,6 +43,9 @@ public:
 	void SetActiveBranch(const std::string& branchName);
 	void AddFileToIndex(const std::string& relativePath, const std::vector<char>& contents, const bool plusx);
 	void RemoveFileFromIndex(const std::string& relativePath);
+	// Removes every entry from the index of the active branch.
+	void ClearIndex();
+	bool IsBranchExists(const std::string& branchName);
 
 	std::string Commit(
 	    const std::string& depotPath,

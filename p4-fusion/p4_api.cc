@@ -237,6 +237,37 @@ std::unique_ptr<ChangesResult> P4API::Changes(const std::string& path, const std
 	return result;
 }
 
+std::unique_ptr<ChangesResult> P4API::ChangesInRange(const std::string& pathWithRange, bool longDescriptions, int32_t maxCount)
+{
+	MTR_SCOPE("P4", __func__);
+
+	std::vector<std::string> args;
+	if (longDescriptions)
+	{
+		args.push_back("-l");
+	}
+	args.push_back("-s");
+	args.push_back("submitted");
+	args.push_back("-r");
+	if (maxCount != -1)
+	{
+		args.push_back("-m");
+		args.push_back(std::to_string(maxCount));
+	}
+	args.push_back(pathWithRange);
+
+	return Run<ChangesResult>("changes", args);
+}
+
+std::unique_ptr<FilesResult> P4API::FilesAtChange(const std::string& path, const std::string& cl)
+{
+	MTR_SCOPE("P4", __func__);
+	return Run<FilesResult>("files", {
+	                                     "-e", // Exclude deleted, purged, and archived revisions
+	                                     path + "@" + cl,
+	                                 });
+}
+
 std::unique_ptr<ChangesResult> P4API::ChangesFromTo(const std::string& path, const std::string& from, const std::string& to)
 {
 	std::string pathArg = path + "@" + from + "," + to;

@@ -30,6 +30,11 @@ struct ChangeList
 	int64_t timestamp = 0;
 	std::unique_ptr<ChangedFileGroups> changedFileGroups = ChangedFileGroups::Empty();
 
+	// When non-empty, this changelist is downloaded as a full snapshot: every live
+	// file under these depot paths as of this changelist, rather than only the
+	// files it changed. Used when earlier changelists were skipped by --startDate.
+	std::vector<std::string> snapshotPaths;
+
 	std::unique_ptr<std::condition_variable> stateCV;
 	std::unique_ptr<std::mutex> stateMutex;
 	int filesDownloaded;

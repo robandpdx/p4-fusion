@@ -85,6 +85,37 @@ int TestUtils()
 	TEST(Time::GetTimezoneMinutes("2022/03/09 22:59:04 -0000 GMT"), +0);
 
 	{
+		int64_t ts = -1;
+		TEST(Time::ParseUTCDate("1970-01-01", ts), true);
+		TEST(ts, 0);
+		TEST(Time::ParseUTCDate("2024-02-29", ts), true);
+		TEST(ts, 1709164800);
+		TEST(Time::ParseUTCDate("2000-02-29", ts), true);
+		TEST(ts, 951782400);
+		TEST(Time::ParseUTCDate("2023-12-31", ts), true);
+		TEST(ts, 1703980800);
+
+		TEST(Time::ParseUTCDate("2023-02-29", ts), false);
+		TEST(Time::ParseUTCDate("1900-02-29", ts), false);
+		TEST(Time::ParseUTCDate("2024-04-31", ts), false);
+		TEST(Time::ParseUTCDate("2024-13-01", ts), false);
+		TEST(Time::ParseUTCDate("2024-00-10", ts), false);
+		TEST(Time::ParseUTCDate("2024-01-00", ts), false);
+		TEST(Time::ParseUTCDate("1969-12-31", ts), false);
+		TEST(Time::ParseUTCDate("2024/01/01", ts), false);
+		TEST(Time::ParseUTCDate("2024-1-01", ts), false);
+		TEST(Time::ParseUTCDate("2024-01-01T00", ts), false);
+		TEST(Time::ParseUTCDate("+024-01-01", ts), false);
+		TEST(Time::ParseUTCDate("", ts), false);
+
+		TEST(Time::FormatPerforceDate(0), "1970/01/01");
+		TEST(Time::FormatPerforceDate(1709164800 - 86400), "2024/02/28");
+		TEST(Time::FormatPerforceDate(1709164800 + 86399), "2024/02/29");
+		TEST(Time::FormatPerforceDate(-86400), "1969/12/31");
+		TEST(Time::FormatPerforceDate(-1), "1969/12/31");
+	}
+
+	{
 		auto actual = STDHelpers::SplitAt("depot/path/some/other", '/');
 		auto expected = std::array<std::string, 2> { "depot", "path/some/other" };
 		TEST(actual, expected);
