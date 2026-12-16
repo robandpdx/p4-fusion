@@ -88,6 +88,8 @@ public:
 
 	int Count() const { return m_branches.size(); };
 
+	const std::vector<Branch>& GetBranches() const { return m_branches; };
+
 	// ParseAffectedFiles create collections of merges and commits.
 	// Breaks up the files into those that are within the view, with each item in the
 	// list is its own target Git branch.

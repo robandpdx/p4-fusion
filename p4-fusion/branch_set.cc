@@ -231,13 +231,13 @@ std::unique_ptr<ChangedFileGroups> BranchSet::ParseAffectedFiles(const std::vect
 						relativeDepotPath = v.stream1.substr(0, v.stream1.size() - 3) + depotFile.substr(tempStr.size());
 						break;
 					}
-					if (depotFile == tempStr)
-					{
-						// Map in exactly one file and nothing else.
-						relativeDepotPath = v.stream1;
-						isImport = true;
-						break;
-					}
+				}
+				else if (depotFile == v.stream2)
+				{
+					// Map in exactly one file and nothing else.
+					relativeDepotPath = v.stream1;
+					isImport = true;
+					break;
 				}
 			}
 

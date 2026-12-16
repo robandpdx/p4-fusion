@@ -277,6 +277,24 @@ void GitAPI::RemoveFileFromIndex(const std::string& relativePath)
 	GIT2(git_index_remove_bypath(m_Index, relativePath.c_str()));
 }
 
+void GitAPI::ClearIndex()
+{
+	MTR_SCOPE("Git", __func__);
+
+	GIT2(git_index_clear(m_Index));
+}
+
+bool GitAPI::IsBranchExists(const std::string& branchName)
+{
+	git_oid oid;
+	int errorCode = git_reference_name_to_id(&oid, m_Repo, ("refs/heads/" + branchName).c_str());
+	if (errorCode && errorCode != GIT_ENOTFOUND)
+	{
+		GIT2(errorCode);
+	}
+	return errorCode == 0;
+}
+
 std::string GitAPI::Commit(
     const std::string& depotPath,
     const std::string& cl,

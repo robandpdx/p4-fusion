@@ -9,6 +9,7 @@
 #include <typeinfo>
 #include <csignal>
 #include <iterator>
+#include <map>
 
 #include "common.h"
 
@@ -16,6 +17,7 @@
 #include "utils/timer.h"
 #include "utils/arguments.h"
 #include "utils/p4_helpers.h"
+#include "utils/time_helpers.h"
 
 #include "thread_pool.h"
 #include "p4_api.h"
@@ -52,6 +54,7 @@ int Main(int argc, char** argv)
 	Arguments::GetSingleton()->OptionalParameter("--flushRate", "1000", "Rate at which profiling data is flushed on the disk.");
 	Arguments::GetSingleton()->OptionalParameter("--noColor", "false", "Disable colored output.");
 	Arguments::GetSingleton()->OptionalParameter("--streamMappings", "false", "Use Mappings defined by Perforce Stream Spec for a given stream");
+	Arguments::GetSingleton()->OptionalParameter("--startDate", "", "Only convert changelists submitted at or after 00:00:00 UTC on this date, given as YYYY-MM-DD. If earlier changelists exist that were not converted, the first converted changelist's commit contains the full mapped file tree as of that changelist. --maxChanges counts only changelists on or after this date.");
 
 	PRINT("p4-fusion " P4_FUSION_VERSION);
 
@@ -66,6 +69,15 @@ int Main(int argc, char** argv)
 	if (noColor)
 	{
 		Log::DisableColoredOutput();
+	}
+
+	const bool startDateEnabled = Arguments::GetSingleton()->IsStartDateSet() || std::string(argv[argc - 1]) == "--startDate";
+	const std::string startDateStr = Arguments::GetSingleton()->GetStartDate();
+	int64_t startTimestamp = 0;
+	if (startDateEnabled && !Time::ParseUTCDate(startDateStr, startTimestamp))
+	{
+		ERR("Invalid --startDate value '" << startDateStr << "'. Expected a valid calendar date in the format YYYY-MM-DD (e.g. 2024-01-31), interpreted as 00:00:00 UTC.");
+		return 1;
 	}
 
 	const bool noMerge = Arguments::GetSingleton()->GetNoMerge() != "false";
@@ -248,6 +260,7 @@ int Main(int argc, char** argv)
 	PRINT("CL Git Refs: " << clRefsEnabled);
 	PRINT("Inspecting " << branchSet.Count() << " branches");
 	PRINT("Stream Mapping " << streamMappings);
+	PRINT("Start Date: " << (startDateEnabled ? startDateStr + " 00:00:00 UTC" : "none"));
 	if (streamMappings)
 	{
 		PRINT("Mapped in Streams: " << mappings.size());
@@ -283,9 +296,79 @@ int Main(int argc, char** argv)
 
 	PRINT("Requesting changelists to convert from the Perforce server");
 
-	std::vector<ChangeList> changes = std::move(p4.Changes(depotPath, resumeFromCL, maxChanges)->GetChanges());
+	std::vector<ChangeList> changes;
 
-	if (streamMappings)
+	if (startDateEnabled)
+	{
+		// Every path whose changelists contribute to the converted tree.
+		std::vector<std::string> changePaths = { depotPath };
+		for (auto const& mapped : mappings)
+		{
+			changePaths.push_back(mapped.stream2);
+		}
+
+		// Perforce interprets date specifiers in the server's local time zone, so query from
+		// one day earlier and apply the exact UTC cutoff to the reported submit timestamps.
+		// Dates near the epoch are clamped since no changelists exist that early.
+		const std::string queryStartDate = Time::FormatPerforceDate(std::max<int64_t>(startTimestamp - 24 * 60 * 60, 24 * 60 * 60));
+		const long long resumeNumber = resumeFromCL.empty() ? 0 : std::stoll(resumeFromCL);
+
+		// Keyed by changelist number so that a changelist reached through several paths is counted once.
+		std::map<long long, ChangeList> eligible;
+		bool skippedUnconvertedCLs = false;
+		for (const std::string& path : changePaths)
+		{
+			std::unique_ptr<ChangesResult> found = p4.ChangesInRange(path + "@" + queryStartDate + ",@now", true, -1);
+			for (ChangeList& cl : found->GetChanges())
+			{
+				const long long number = std::stoll(cl.number);
+				if (number <= resumeNumber)
+				{
+					continue;
+				}
+				if (cl.timestamp < startTimestamp)
+				{
+					skippedUnconvertedCLs = true;
+					continue;
+				}
+				if (eligible.find(number) == eligible.end())
+				{
+					eligible.emplace(number, std::move(cl));
+				}
+			}
+
+			if (!skippedUnconvertedCLs)
+			{
+				// Detect unconverted changelists submitted before the window queried above.
+				const std::string gapRange = path + "@" + std::to_string(resumeNumber + 1) + ",@" + queryStartDate;
+				skippedUnconvertedCLs = !p4.ChangesInRange(gapRange, false, 1)->GetChanges().empty();
+			}
+		}
+
+		for (auto& entry : eligible)
+		{
+			if ((maxChanges > -1) && (changes.size() >= (size_t)maxChanges))
+			{
+				break;
+			}
+			changes.push_back(std::move(entry.second));
+		}
+
+		PRINT("Start Date: " << startDateStr << " (" << startTimestamp << " UTC) has " << eligible.size() << " eligible CLs");
+
+		if (skippedUnconvertedCLs && !changes.empty())
+		{
+			// The first commit must carry the full tree since earlier changes were never replayed.
+			changes.front().snapshotPaths = changePaths;
+			WARN("Changelists before " << startDateStr << " were not converted. CL " << changes.front().number << " will be committed with the full file tree as of that changelist.");
+		}
+	}
+	else
+	{
+		changes = std::move(p4.Changes(depotPath, resumeFromCL, maxChanges)->GetChanges());
+	}
+
+	if (streamMappings && !startDateEnabled)
 	{
 		PRINT("Path: " << depotPath << " has " << changes.size() << " changes!");
 		for (auto const& mapped : mappings)
@@ -385,11 +468,54 @@ int Main(int argc, char** argv)
 			email = users.at(cl.user).email;
 		}
 
+		const bool isSnapshot = !cl.snapshotPaths.empty();
+		if (isSnapshot)
+		{
+			// The snapshot replaces each branch's tree, so branches holding files that no
+			// longer exist at this changelist must be committed as well.
+			std::vector<BranchedFileGroup>& groups = cl.changedFileGroups->branchedFileGroups;
+			std::vector<std::string> branchesToRefresh;
+			if (branchSet.HasMergeableBranch())
+			{
+				for (const Branch& branch : branchSet.GetBranches())
+				{
+					if (git.IsBranchExists(branch.gitAlias))
+					{
+						branchesToRefresh.push_back(branch.gitAlias);
+					}
+				}
+			}
+			else
+			{
+				branchesToRefresh.push_back("");
+			}
+			for (const std::string& branchName : branchesToRefresh)
+			{
+				bool found = false;
+				for (const BranchedFileGroup& group : groups)
+				{
+					found = found || group.targetBranch == branchName;
+				}
+				if (!found)
+				{
+					BranchedFileGroup emptyGroup;
+					emptyGroup.targetBranch = branchName;
+					emptyGroup.hasSource = false;
+					groups.push_back(std::move(emptyGroup));
+				}
+			}
+		}
+
 		for (auto& branchGroup : cl.changedFileGroups->branchedFileGroups)
 		{
 			if (!branchGroup.targetBranch.empty())
 			{
 				git.SetActiveBranch(branchGroup.targetBranch);
+			}
+
+			if (isSnapshot)
+			{
+				git.ClearIndex();
 			}
 
 			for (auto& file : branchGroup.files)
@@ -409,7 +535,7 @@ int Main(int argc, char** argv)
 			}
 
 			std::string mergeFrom = "";
-			if (branchGroup.hasSource && !noMerge)
+			if (branchGroup.hasSource && !noMerge && !isSnapshot)
 			{
 				// Only perform merging if the branch group explicitly declares that the change
 				// has a source, and if the user wants merging.
@@ -430,6 +556,7 @@ int Main(int argc, char** argv)
 			SUCCESS(
 			    "CL " << cl.number << " --> Commit " << commitSHA
 			          << " with " << branchGroup.files.size() << " files"
+			          << (isSnapshot ? " (full tree snapshot)" : "")
 			          << (branchGroup.targetBranch.empty()
 			                     ? ""
 			                     : (" to branch " + branchGroup.targetBranch))

@@ -9,6 +9,7 @@
 #include "p4_api.h"
 #include "describe_result.h"
 #include "filelog_result.h"
+#include "files_result.h"
 #include "print_result.h"
 #include "utils/std_helpers.h"
 
@@ -33,8 +34,20 @@ void ChangeList::PrepareDownload(const BranchSet& branchSet)
 
 	ThreadPool::GetSingleton()->AddJob([&cl, &branchSet](P4API* p4)
 	    {
-		    std::vector<FileData> changedFiles;
-		    if (branchSet.HasMergeableBranch())
+		    if (!cl.snapshotPaths.empty())
+		    {
+			    std::vector<FileData> snapshotFiles;
+			    for (const std::string& path : cl.snapshotPaths)
+			    {
+				    std::unique_ptr<FilesResult> files = p4->FilesAtChange(path, cl.number);
+				    for (const FileData& fileData : files->GetFileData())
+				    {
+					    snapshotFiles.push_back(fileData);
+				    }
+			    }
+			    cl.changedFileGroups = branchSet.ParseAffectedFiles(snapshotFiles);
+		    }
+		    else if (branchSet.HasMergeableBranch())
 		    {
 			    // If we care about branches, we need to run filelog to get where the file came from.
 			    // Note that the filelog won't include the source changelist, but
@@ -148,6 +161,7 @@ void ChangeList::Clear()
 	number.clear();
 	user.clear();
 	description.clear();
+	snapshotPaths.clear();
 	changedFileGroups->Clear();
 
 	stateCV.reset();
